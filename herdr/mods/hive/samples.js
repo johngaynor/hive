@@ -14,6 +14,7 @@ import { allSamples as barAllSamples, samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { combSamples } from "./comb-picture.js";
+import { samples as devTileSamples } from "./dev-tile.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as figureMenuSamples } from "./figure-menu.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
@@ -59,6 +60,7 @@ export const GROUPS = {
   "routines-all": routinesAllSamples,
   "services-tile": servicesTileSamples,
   "services-all": (t) => [...servicesTileAllSamples(t), ...barAllSamples(t)],
+  "dev-tile": devTileSamples,
   needs: (t) => needsSamples(t, "rows"),
   "needs-none": (t) => needsSamples(t, "none"),
   "needs-notes": (t) => needsSamples(t, "notes"),

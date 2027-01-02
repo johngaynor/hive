@@ -991,7 +991,20 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
   assert.deepEqual(remote, { running: null });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space: null, spaceUnsure: false, reposIn: {}, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, remote, version: hive.version, about: null }, "the dispatcher, the notifier and hive remote are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space: null, spaceUnsure: false, reposIn: {}, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, remote, version: hive.version, dev: null, about: null }, "the dispatcher, the notifier and hive remote are the same with no repo");
+});
+
+test("the panel has the dev instances of the hive.yaml in the repo's main folder as it is on the disk, also from a card's worktree, and none of origin's", (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  const dev = (from: string) => printed<{ dev: object }>(from).dev;
+  commitToOrigin("hive.yaml", "dev: [{name: origins}]");
+  git(checkout, "fetch", "--quiet", "origin");
+  writeFileSync(path.join(folder, "hive.yaml"), "dev: [{name: cards}]");
+  assert.deepEqual(dev(checkout), [{ repo: null, folder: checkout, instances: [], problem: null }], "there is no such file there yet");
+  writeFileSync(path.join(checkout, "hive.yaml"), "dev: [{name: web}, {url: http://localhost:5173}]");
+  const read = [{ repo: null, folder: checkout, instances: [{ name: "web", url: null }, { name: null, url: "http://localhost:5173" }], problem: null }];
+  assert.deepEqual([dev(checkout), dev(folder)], [read, read]);
 });
 
 /** Each row is what became of the .git of a card's worktree that a terminal is in, how, how the panel has that card, or null when it has it no more, and whether the .git is gone, as it is while hive clears a worktree away. */
