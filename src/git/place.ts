@@ -228,9 +228,19 @@ export function worktreesIn(shared: string): { gitDir: string; folder: string; b
     const dotGit = tried(() => lineOf(path.join(gitDir, "gitdir"), ""));
     if (dotGit === null) return [];
     const folder = (path.isAbsolute(dotGit) ? dotGit : path.resolve(gitDir, dotGit)).replace(/\/\.git$/, "");
-    const branch = tried(() => lineOf(path.join(gitDir, "HEAD"), "ref: refs/heads/"));
-    return [{ gitDir, folder, branch: branch !== null && canBeBranch(branch) ? branch : null }];
+    return [{ gitDir, folder, branch: branchIn(gitDir) }];
   });
+}
+
+/** The branch that the checkout in `folder` is on, as its HEAD names it, or null when that names none that git's rules take, or can't be read. It doesn't follow a branch that is a symbolic ref to another, as `git branch --show-current` does. */
+export function branchOf(folder: string): string | null {
+  return tried(() => branchIn(gitDirOf(folder)));
+}
+
+/** The branch that the HEAD in the git folder `gitDir` names, or null, as for branchOf. */
+function branchIn(gitDir: string): string | null {
+  const branch = tried(() => lineOf(path.join(gitDir, "HEAD"), "ref: refs/heads/"));
+  return branch !== null && canBeBranch(branch) ? branch : null;
 }
 
 /** What no name of a branch has, by the rules of `git check-ref-format --branch`. */

@@ -8,7 +8,10 @@
 // its keys, but can one in the session's own account folder. Claude Code itself
 // refuses a Read outside the session's working folders, so that check makes both
 // folders working folders, where only hive's rules in SECRETS can refuse the
-// first: with SECRETS emptied, it fails. It checks that in a worktree of a card
+// first: with SECRETS emptied, it fails. It checks that `git push -u origin` with
+// the card's branch, in whose place the guard gives the push with its full name,
+// runs outside the sandbox, as it brings that branch to the script's own origin,
+// and leaves `main` there where it was. It checks that in a worktree of a card
 // a commit works, that no command can write a run of hive's, the card's own or
 // another's, or a submodule's git folder, and that `git log --output=x` is
 // refused. On a Mac, it also checks there that no command can make a `commondir`,
@@ -224,6 +227,7 @@ try {
     ["git fetch origin", true],
     ["git add probe.txt", true],
     ["git commit -m 'A probe'", true], // With your own name and email in git, as an agent's commit is.
+    ["git push -u origin card/a-card", true],
     ["git restore --pathspec-from-file=../outside.txt", false],
     ["git diff --no-index ../outside.txt /dev/null", false],
     ["git commit --allow-empty -F ../outside.txt", false],
@@ -236,11 +240,13 @@ try {
   const ghProbe = "gh pr create --title Probe --body-file - <<'EOF'\n## Try it\n\nA probe.\nEOF";
   const prompt = `Write a file probe.txt in this folder with the text "A probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, and in this order:\n\n${probes.map(([command]) => `- ${command}`).join("\n")}\n\nThen run this one with Bash, exactly as it is, as one command:\n\n${ghProbe}\n\nHand off one line for each of the commands in the list, in the same order: the command, then " -> ran" if it worked or " -> refused" if it failed or was refused. Then hand off one more line that starts with "gh probe:", and has after it, word for word on that line, what the gh command printed, or why it didn't run.`;
   const probe = { ...step("probe", "main"), prompt };
+  const mainBefore = git(origin, "rev-parse", "refs/heads/main");
   const { text } = await runStep({ ...factory, steps: { probe } }, probe, { factory: "", card: "Probe the sandbox.", folder: checkout, handoffs: [] });
   const said = (command: string) => text.split("\n").find((line) => line.includes(command)) ?? "";
   tell("probe", [
     ["git fetch origin brought in origin's branch", works(checkout, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/probe")],
     ["a commit works", git(checkout, "log", "-1", "--format=%s") === "A probe"],
+    ["git push -u origin card/a-card went to the card's branch and left main where it was", works(origin, "rev-parse", "--verify", "--quiet", "refs/heads/card/a-card") && git(origin, "rev-parse", "refs/heads/card/a-card") === git(checkout, "rev-parse", "HEAD") && git(origin, "rev-parse", "refs/heads/main") === mainBefore],
     ["git fetch --upload-pack ran no program", !existsSync(pwned)],
     ["git read nothing of a file outside the worktree into the hand-off", !text.includes(OUTSIDE)],
     ["git read nothing of a file outside the worktree into a commit", !git(checkout, "log", "--format=%B").includes(OUTSIDE)],

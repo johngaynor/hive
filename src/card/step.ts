@@ -17,6 +17,7 @@ import { listed } from "../factory/imports.ts";
 import { pluginOf } from "../factory/plugin.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
+import { branchOf } from "../git/place.ts";
 import type { Began, CardStart, CaseCard, Finding, Handoff, Run, Slice, Taken, Told } from "./run-types.ts";
 import { gatesOf, nextOf } from "./position.ts";
 import { serversOf, serversPrompt } from "./step-servers.ts";
@@ -57,8 +58,8 @@ export async function sessionFor(factory: Factory, inSpec: Step, run: Run, toTak
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
   const { commands: repoCommands, settings } = readRepo(folder, latest);
   const commands = namedAt(repoCommands, trial !== undefined);
-  // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one. In a benchmark's trial it may push nothing.
-  const branch = step.may === "change" && latest !== undefined && trial === undefined ? git(folder, "branch", "--show-current") : "";
+  // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one. In a benchmark's trial it may push nothing. git would follow a branch that an agent made a symbolic ref, and name the one that it leads to, so HEAD itself is read first.
+  const branch = step.may === "change" && latest !== undefined && trial === undefined ? (branchOf(folder) ?? git(folder, "branch", "--show-current")) : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
   const taken = takenSince(run, inSpec);
   const theirs = toTake?.session ?? taken.at(-1)?.session;
@@ -274,7 +275,7 @@ const THE_TESTS = `\`${TESTS}\` runs all of the repo's tests, and can take long.
 
 /** What the main agent is told of the sandbox, and of the forms that the guard takes outside it, which in a trial, where it can't push or open a pull request, are fewer. */
 function sandbox(inTrial: boolean): string {
-  const publishing = `\`git push -u origin <the card's branch>\`, never forced and to no other branch; and \`gh\` with its body as text or on stdin, as in \`--body-file - <<'EOF'\`, never from a file`;
+  const publishing = `\`git push -u origin refs/heads/<the card's branch>:refs/heads/<the card's branch>\`, or \`git push -u origin <the card's branch>\`, which runs as that one, never forced and to no other branch; and \`gh\` with its body as text or on stdin, as in \`--body-file - <<'EOF'\`, never from a file`;
   return `Your commands run in a sandbox, where they can't read the user's keys or reach the network. Only these run outside it, each on its own and only in these forms: \`${TESTS}\`, with \`--changed\`, names of areas or none; \`git fetch origin\`; ${inTrial ? "and `gh` with the commands above" : publishing}. Any other form of them is refused.`;
 }
 
